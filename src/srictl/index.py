@@ -1,16 +1,17 @@
 """Tag and resource tables.
 
 Tags are filed under the pair (page, address); resources under the pair
-(address, algorithm).  An earlier line for the same pair is kept, because the
-first sighting is treated as the canonical one.
+(address, algorithm).  When more than one accepted line names the same pair the
+later export line wins, so folding the records in arrival order overwrites.
 
-The packed form lists tags and resources with the facts as they arrived.
+The packed form is deterministic: fixed key order, compact JSON and no clock
+fields, so the same tables always render the same bytes regardless of line
+order or call time.
 """
 
 from __future__ import annotations
 
 import json
-import time
 
 from . import Odometer
 
@@ -18,20 +19,19 @@ PACK_TAG = "sri-checks/1"
 
 
 def build(records, odometer=None):
-    """Fold records into the two tables."""
+    """Fold records into the two tables; later lines win."""
     odometer = odometer if odometer is not None else Odometer()
     tags = {}
     resources = {}
     for record in records:
         odometer.tick(1 + len(record["tokens"]))
         if record["kind"] == "tag":
-            tags.setdefault(
-                (record["page"], record["url"]),
-                [dict(token) for token in record["tokens"]],
-            )
+            tags[(record["page"], record["url"])] = [
+                dict(token) for token in record["tokens"]
+            ]
         else:
             token = record["tokens"][0]
-            resources.setdefault((record["url"], token["alg"]), token["digest"])
+            resources[(record["url"], token["alg"])] = token["digest"]
     order = sorted(tags)
     urls = sorted(resources)
     return {
@@ -43,7 +43,7 @@ def build(records, odometer=None):
 
 
 def pack(index):
-    """Write the tables out as bytes."""
+    """Write the tables out as deterministic bytes."""
     tag_rows = []
     for page, url in index["order"]:
         tokens = [
@@ -53,8 +53,8 @@ def pack(index):
     resource_rows = []
     for url, alg in index["resource_order"]:
         resource_rows.append([url, alg, index["resources"][(url, alg)]])
-    payload = {"k": PACK_TAG, "t": tag_rows, "r": resource_rows, "at": round(time.time(), 6)}
-    return json.dumps(payload, indent=1).encode("utf-8")
+    payload = {"k": PACK_TAG, "t": tag_rows, "r": resource_rows}
+    return json.dumps(payload, separators=(",", ":")).encode("utf-8")
 
 
 def unpack(data):

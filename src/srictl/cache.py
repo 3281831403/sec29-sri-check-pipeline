@@ -1,14 +1,17 @@
 """Bounded store for answered checks.
 
-A check is named by the page, so a verdict is reused for later resources on the
-same page.  The store keeps the most recent verdicts and retires the oldest one
-when it is full.
+A check is named by the full ``(page, address)`` pair, so two resources on the
+same page never share a verdict.  The store keeps the most recent verdicts and
+retires the oldest one before admitting a new key when it is full; a capacity
+of zero disables caching altogether.
 
-A taken verdict is the stored one, which saves a copy on the hot path.
+Verdicts cross the boundary as copies, so a caller that mutates the dict it
+received cannot poison later answers.
 """
 
 from __future__ import annotations
 
+import copy
 from collections import OrderedDict
 
 DEFAULT_CAPACITY = 6
@@ -24,22 +27,23 @@ class Cache:
         self.misses = 0
 
     def take(self, key):
-        key = key[0]
         if key in self._data:
             self.hits += 1
             self._data.move_to_end(key)
-            return self._data[key]
+            return copy.deepcopy(self._data[key])
         self.misses += 1
         return None
 
     def hold(self, key, verdict):
         if self.capacity <= 0:
             return
-        key = key[0]
-        if len(self._data) > self.capacity:
+        if key in self._data:
+            self._data[key] = copy.deepcopy(verdict)
+            self._data.move_to_end(key)
+            return
+        if len(self._data) >= self.capacity:
             self._data.popitem(last=False)
-        self._data[key] = verdict
-        self._data.move_to_end(key)
+        self._data[key] = copy.deepcopy(verdict)
 
     def stats(self):
         return {"hits": self.hits, "misses": self.misses, "size": len(self._data)}

@@ -21,6 +21,8 @@ from . import ALGS, DIGEST_LENGTH, Odometer
 PAGE_MAX = 60
 URL_MAX = 80
 
+_BASE64 = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/=")
+
 _PAGE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?){0,2}$")
 _URL = re.compile(r"^/[A-Za-z0-9_./-]*$")
 
@@ -40,12 +42,12 @@ def url_ok(text):
 
 
 def token_ok(alg, digest):
-    """True when ``digest`` has the length and alphabet for ``alg``."""
+    """True when ``digest`` has the exact length and alphabet for ``alg``."""
     if alg not in ALGS or not isinstance(digest, str):
         return False
-    if len(digest) < 20:
+    if len(digest) != DIGEST_LENGTH[alg]:
         return False
-    return all(character.isalnum() or character in "+/=" for character in digest)
+    return all(character in _BASE64 for character in digest)
 
 
 def tokens_ok(text):
@@ -102,12 +104,12 @@ def parse(lines, odometer=None):
             if not tokens_ok(integrity):
                 refuse("token")
                 continue
-            odometer.tick(3)
+            odometer.tick(2)
             records.append(
                 {
                     "id": len(records),
                     "kind": "tag",
-                    "page": page + "/",
+                    "page": page,
                     "url": url,
                     "tokens": parse_tokens(integrity),
                 }
@@ -124,7 +126,7 @@ def parse(lines, odometer=None):
             if not token_ok(alg, digest):
                 refuse("digest")
                 continue
-            odometer.tick(3)
+            odometer.tick(2)
             records.append(
                 {
                     "id": len(records),

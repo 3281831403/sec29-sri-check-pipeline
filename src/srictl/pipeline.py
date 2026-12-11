@@ -2,7 +2,9 @@
 
 ``open_batch`` turns raw lines into the state later calls work against;
 ``check`` answers one element; ``summary`` and ``summary_text`` expose the batch
-summary.
+summary.  A rejected check (``bogus``) never touches the counters, the cache or
+the tables, so the summary and packed bytes are identical before and after any
+number of ill formed questions.
 """
 
 from __future__ import annotations
@@ -20,16 +22,17 @@ def open_batch(lines, capacity=DEFAULT_CAPACITY, odometer=None):
     odometer = odometer if odometer is not None else Odometer()
     records, reasons = ingest_mod.parse(lines, odometer)
     tables = index_mod.build(records, odometer)
+    rejected = sum(reasons.values())
     return {
         "capacity": int(capacity),
         "records": records,
         "index": tables,
-        "cache": Cache(DEFAULT_CAPACITY),
+        "cache": Cache(int(capacity)),
         "odometer": odometer,
         "stats": {
             "seen": len(lines),
-            "accepted": len(lines),
-            "rejected": 0,
+            "accepted": len(records),
+            "rejected": rejected,
             "reject_reasons": reasons,
             "pass": 0,
             "fail": 0,
@@ -42,12 +45,14 @@ def open_batch(lines, capacity=DEFAULT_CAPACITY, odometer=None):
 
 def check(state, spec, odometer=None):
     """Answer one element; a verdict dict."""
-    odometer = state["odometer"]
-    verdict = query_mod.check(state["index"], state["cache"], spec, odometer)
+    meter = odometer if odometer is not None else state["odometer"]
+    verdict = query_mod.check(state["index"], state["cache"], spec, meter)
     stats = state["stats"]
-    stats["queries"] += 1
-    if verdict["status"] in ("pass", "fail", "unprotected", "unsupported"):
-        stats[verdict["status"]] += 1
+    status = verdict["status"]
+    if status in ("pass", "fail", "unprotected", "unsupported", "missing", "untagged"):
+        stats["queries"] += 1
+        if status in ("pass", "fail", "unprotected", "unsupported"):
+            stats[status] += 1
     return verdict
 
 
